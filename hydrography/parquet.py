@@ -40,6 +40,34 @@ Two things about the pyarrow API are worth knowing before touching this:
 ``use_byte_stream_split=True`` is silently ignored on the nested child arrays geoarrow
 writes - the columns have to be named by their full leaf path - and pyarrow refuses
 ``column_encoding`` unless dictionary encoding is off, which is why it is disabled here.
+
+Which specification
+-------------------
+Every geometry file here is GeoParquet 1.1, https://geoparquet.org/releases/v1.1.0/ - the
+published storage format is also stated in the RFS v3 specification, "Geometry storage":
+https://github.com/river-forecast-system/rfs-specification-documents/blob/main/docs/specs/rfs-v3.md#geometry-storage
+
+Everything written is valid 1.1, but several choices are ones the spec allows rather than its
+defaults, and a reader can trip on them:
+
+    geoarrow encoding   1.1 permits it, but calls WKB "the preferred option for maximum
+                        portability" and does not require readers to support anything else.
+                        geopandas >= 1.0 and recent GDAL read it; an older or minimal reader
+                        that only knows WKB will not.
+    BYTE_STREAM_SPLIT   the spec says nothing about parquet encodings, so this is a parquet
+                        matter, not a GeoParquet one: a reader needs BYTE_STREAM_SPLIT support for
+                        DOUBLE columns. Dictionary encoding is off on these files for the same
+                        reason it is off here (pyarrow will not combine the two).
+    covering bbox       a root-level ``bbox`` struct of xmin/ymin/xmax/ymax doubles, declared under
+                        ``covering`` in the ``geo`` metadata - optional in 1.1. Its row group
+                        statistics are what let a reader skip row groups by extent (geopandas
+                        ``read_parquet(bbox=...)``); geopandas drops it again on read, so a frame
+                        read back and rewritten never carries a stale one. Written on lines and
+                        polygons only - see write_geoparquet.
+    Multi promotion     a geoarrow column holds one geometry type, so a column mixing Polygon and
+                        MultiPolygon is written entirely as MultiPolygon (likewise lines).
+    empty files         written as WKB, because geoarrow takes its type from the first geometry
+                        and there is none - so an empty file's schema differs from a full one's.
 """
 import json
 
@@ -133,19 +161,27 @@ def coordinate_columns(gdf: gpd.GeoDataFrame) -> list[str]:
 
 def write_geoparquet(gdf: gpd.GeoDataFrame, path, row_group_size=GEOMETRY_ROW_GROUP_SIZE,
                      **kwargs) -> None:
-    """Write a GeoDataFrame as GeoParquet 1.1 with byte-split geoarrow coordinates.
+    """Write a GeoDataFrame as GeoParquet 1.1 with byte-split geoarrow coordinates and, for
+    lines and polygons, a covering bbox column.
 
     ``row_group_size=None`` takes pyarrow's default. The tables whose rows are a single point
     rather than a whole reach want ATTRIBUTE_ROW_GROUP_SIZE instead of the geometry default -
     see the two constants above.
 
-    Empty frames fall back to WKB: geopandas cannot build a geoarrow array without at
-    least one geometry to take the type from, and the steps here deliberately write empty
-    files so that every region has the same set of products."""
+    The covering is what lets a client range-fetching row groups pick them by extent as well as
+    by riverIndex. Point tables do not get one: a geoarrow point column already *is* its x and y,
+    whose row group statistics a reader filters on directly. Pass ``write_covering_bbox`` to
+    override. The bbox children keep the default encoding.
+
+    Empty frames fall back to WKB with no covering: geopandas cannot build a geoarrow array
+    without at least one geometry to take the type from, and the steps here deliberately write
+    empty files so that every region has the same set of products."""
     opts = {**WRITE_OPTS, 'row_group_size': row_group_size, **kwargs}
     if len(gdf) == 0 or gdf.geometry.isna().all():
         gdf.to_parquet(path, **opts)
         return
+    opts.setdefault('write_covering_bbox',
+                    not set(gdf.geometry.geom_type.dropna().unique()) <= {'Point'})
     gdf.to_parquet(
         path,
         geometry_encoding='geoarrow',
@@ -161,8 +197,10 @@ def concat_geoparquet(paths: list, out) -> int:
     Never holds more than one row group, so the total size does not matter, and the parts' row
     grouping carries through unchanged. The parts must share a schema - ``write_geoparquet`` picks
     the geoarrow nesting from the geometry types present, so a part with no multipolygon in it is
-    written a level shallower than its neighbours - and the bbox in the output's ``geo`` metadata is
-    the union of theirs.
+    written a level shallower than its neighbours, and a part with or without a covering bbox column
+    cannot sit beside one of the other kind - and the bbox in the output's ``geo`` metadata is the
+    union of theirs. A covering column is carried through as it is, along with its ``covering``
+    declaration in the template's ``geo`` metadata.
     """
     handles = [pq.ParquetFile(path) for path in paths]
     template = handles[0].schema_arrow
@@ -230,6 +268,10 @@ def write_source_geoparquet(gdf: gpd.GeoDataFrame, path,
     per column, so a mixed Polygon/MultiPolygon column - which every basins file is - comes back
     entirely as MultiPolygon. Coordinates are bit-identical and areas are exactly equal, so nothing
     downstream can tell (create_catchments.py only unions them), but a WKB comparison will say the file changed.
+
+    No covering bbox column, unlike write_geoparquet: every step reads these files whole or in
+    row-group batches, never by extent, and coverage.py copies their columns at the pyarrow level
+    and hands them to GDAL expecting only the attribute and geometry columns.
     """
     opts = {**SOURCE_WRITE_OPTS, 'row_group_size': row_group_size, **kwargs}
     if len(gdf) == 0 or gdf.geometry.isna().all():
