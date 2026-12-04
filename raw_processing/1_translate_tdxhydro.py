@@ -164,8 +164,9 @@ if __name__ == '__main__':
                 print(message)
 
     # stage 2: raw geoparquet -> the finished set
-    sources = sorted(raw_dir.glob('TDX_*_01.parquet'), key=lambda p: p.stat().st_size,
-                     reverse=True) if raw_dir.is_dir() else []
+    sources = sorted((p for p in raw_dir.glob('TDX_*_01.parquet')
+                      if not wanted or p.name.split('_')[-2] in wanted),
+                     key=lambda p: p.stat().st_size, reverse=True) if raw_dir.is_dir() else []
 
     with open(paths.network_data_root / 'tdxhydro_splits' / 'tdx_header_numbers.json') as f:
         tdx_header_numbers = json.load(f)
@@ -179,8 +180,7 @@ if __name__ == '__main__':
                             for region in sorted(wanted or tdx_header_numbers)
                             for kind in ('streamnet', 'streamreach_basins')]
     expected_markers = [coverage.marker_for(p) for p in expected_outputs
-                        if 'streamreach_basins' in p.name
-                        and (not wanted or p.name.split('_')[-2] in wanted)]
+                        if 'streamreach_basins' in p.name]
     if all(path.exists() for path in expected_outputs + expected_markers):
         # exit 0, not 1: pipeline.sh runs under `set -e`, so a step with nothing to do must report
         # success or it aborts the whole run. sys.exit(<string>) prints to stderr and exits 1.

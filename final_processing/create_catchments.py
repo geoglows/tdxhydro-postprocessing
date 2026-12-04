@@ -147,7 +147,7 @@ def build_leaf_catchments(region_number: int, order: pd.DataFrame) -> gpd.GeoDat
         if broken.any():
             snapped[broken] = shapely.set_precision(clean[broken],
                                                     hy.projection.precision_meters)
-        clean, held = hy.geometry.repair(snapped, fallback=snapped)
+        clean, held = hy.geometry.repair(snapped, fallback=clean)
         del snapped
         after = int(shapely.get_num_coordinates(clean).sum())
         out[start:stop] = shapely.to_wkb(clean)

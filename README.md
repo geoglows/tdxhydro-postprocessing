@@ -60,7 +60,7 @@ Every step is idempotent at the granularity of its output files: a step whose ou
 Reordering the rows (concatenate_global.py) never requires rerunning the simplification (simplify_streams.py) or the catchments (create_catchments.py); it permutes rows and derives integers.
 
 Then, outside the numbered steps: optionally, `extras_identify_id_map.py` writes `global/tdxhydro_to_v3_id_map.parquet`, a two column table mapping every original TDX-Hydro
-reach in every region, about 16 million, to the v3 `riverId` that now represents it, or null when it was dropped or is in a region v3 does not cover.
+reach of the finished TDX-Hydro tree, about 16 million, to the v3 `riverId` that now represents it, or null when it was dropped or is in a region v3 does not cover. The watersheds duplicated where regions overlap were removed by `1_translate_tdxhydro.py` and have no rows; the copy kept in the other region is mapped.
 
 The pipeline writes no routing configuration, the Muskingum k and x included. `routing.parquet` and the grid weights are made from its published output afterwards, by the
 Calibration Scripts, into `routing/region=<id>/` beside `hydrography/`, see [Routing Configurations](https://github.com/river-forecast-system/rfs-specification-documents/blob/main/docs/specs/rfs-v3.md#routing-configurations).

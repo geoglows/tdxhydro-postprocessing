@@ -2,8 +2,11 @@
 Build a lookup table mapping every original TDX-Hydro reach to its id in the
 simplified GEOGLOWS v3 stream set.
 
-Two columns, one row per original TDX-Hydro reach (all ~16M across every region,
-including the regions this suite does not process):
+Two columns, one row per reach of the finished TDX-Hydro tree (all ~16M across every
+region, including the regions this suite does not process). The finished tree is
+1_translate_tdxhydro.py's output, which has already removed the watersheds duplicated
+where regions overlap (network_data/tdxhydro_splits/duplicated_watersheds.csv): those
+copies' ids have no row here, and the copy kept in the other region is mapped instead.
 
     TDXHydroLinkNo : int64  - the original reach id (LINKNO + region spacer, the
                               globally-unique id this pipeline assigns; identical
