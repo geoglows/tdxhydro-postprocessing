@@ -1091,7 +1091,7 @@ wheels = [
 
 [[package]]
 name = "tdxhydro-processing"
-version = "2026.11.18"
+version = "2026.12.4"
 source = { editable = "." }
 dependencies = [
     { name = "dask" },
